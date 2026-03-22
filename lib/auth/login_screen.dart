@@ -1,11 +1,19 @@
 import 'package:flutter/material.dart';
-import '../driver/driver_dashboard.dart';
-import '../passenger/passenger_dashboard.dart';
+import 'package:go_router/go_router.dart';
+import '../core/app_config.dart';
 import 'auth_api.dart';
+import 'auth_store.dart';
 import 'network_guard.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({
+    super.key,
+    this.initialAsDriver = false,
+    this.initialAsSysadmin = false,
+  });
+
+  final bool initialAsDriver;
+  final bool initialAsSysadmin;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -18,7 +26,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _obscurePassword = true;
   bool _rememberMe = true;
-  bool _asDriver = false;
+  late bool _asDriver;
+
+  @override
+  void initState() {
+    super.initState();
+    _asDriver = widget.initialAsSysadmin ? false : widget.initialAsDriver;
+  }
   bool _submitting = false;
   final _networkGuard = NetworkGuard();
 
@@ -35,11 +49,9 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!await _networkGuard.ensureOnline(context)) return;
 
     setState(() => _submitting = true);
+    var didNavigate = false;
     try {
-      const baseUrl = String.fromEnvironment(
-        'API_BASE_URL',
-        defaultValue: 'http://localhost:8080',
-      );
+      const baseUrl = apiBaseUrl;
       final api = AuthApi(baseUrl: baseUrl);
       final result = await api.login(
         email: _identifierController.text.trim(),
@@ -48,25 +60,42 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      final role = result.role;
+      final role = (result.role ?? '').toUpperCase().replaceAll('ROLE_', '');
+      final isSysadmin = role == 'SYSADMIN' || role == 'ADMIN';
       final isDriverFromBackend = role == 'DRIVER';
       final isPassengerFromBackend = role == 'PASSENGER';
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) =>
-              (isDriverFromBackend || (!isPassengerFromBackend && _asDriver))
-                  ? const DriverDashboard()
-                  : const PassengerDashboard(),
-        ),
-      );
+      AuthStore.instance.setAuth(token: result.token, userId: result.userId);
+
+      if (!mounted) return;
+
+      // Decide dashboard: backend role wins when present; otherwise use user's switch (_asDriver)
+      final String route;
+      if (isSysadmin) {
+        route = '/sysadmin';
+      } else if (isPassengerFromBackend || !_asDriver) {
+        route = '/passenger'; // Backend says passenger, or user chose "Sign in as passenger"
+      } else {
+        route = '/driver';
+      }
+
+      context.go(route);
+      didNavigate = true;
     } catch (e) {
       if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'OK',
+            onPressed: () {},
+          ),
+        ),
       );
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted && !didNavigate) setState(() => _submitting = false);
     }
   }
 
@@ -182,25 +211,36 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Switch(
-                              value: _asDriver,
-                              onChanged: (value) =>
-                                  setState(() => _asDriver = value),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _asDriver
-                                    ? 'Sign in as driver'
-                                    : 'Sign in as passenger',
-                                overflow: TextOverflow.ellipsis,
+                        if (!widget.initialAsSysadmin) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Switch(
+                                value: _asDriver,
+                                onChanged: (value) =>
+                                    setState(() => _asDriver = value),
                               ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _asDriver
+                                      ? 'Sign in as driver'
+                                      : 'Sign in as passenger',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Sign in as Sysadmin',
+                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
                             ),
-                          ],
-                        ),
+                          ),
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
@@ -227,9 +267,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   const Text("Don't have an account?"),
                   TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                    },
+                    onPressed: () => context.go('/signup', extra: {'asDriver': _asDriver}),
                     child: const Text('Sign up'),
                   ),
                 ],

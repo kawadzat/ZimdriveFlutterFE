@@ -2,6 +2,10 @@
 
 A new Flutter project.
 
+## Web: geolocation (My location)
+
+On Chrome, geolocation only works on localhost or HTTPS. See [docs/LOCATION_TROUBLESHOOTING.md](docs/LOCATION_TROUBLESHOOTING.md).
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

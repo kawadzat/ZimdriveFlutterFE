@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:image_picker/image_picker.dart';
-import 'login_screen.dart';
+import 'package:go_router/go_router.dart';
+import '../core/app_config.dart';
 import 'auth_api.dart';
 import 'network_guard.dart';
 
 class SignUp extends StatefulWidget {
-  const SignUp({super.key});
+  const SignUp({super.key, this.initialAsDriver = false});
+
+  final bool initialAsDriver;
 
   @override
   State<SignUp> createState() => _SignUpState();
@@ -18,14 +20,13 @@ class _SignUpState extends State<SignUp> {
   final _lastNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _licenseNumberController = TextEditingController();
-  final _carRegistrationController = TextEditingController();
+  late bool _isDriver;
 
-  final _imagePicker = ImagePicker();
-  final List<XFile> _carImages = [];
-
-  bool _acceptTerms = false;
-  bool _isDriver = false;
+  @override
+  void initState() {
+    super.initState();
+    _isDriver = widget.initialAsDriver;
+  }
   bool _obscurePassword = true;
   bool _submitting = false;
   final _networkGuard = NetworkGuard();
@@ -36,53 +37,17 @@ class _SignUpState extends State<SignUp> {
     _lastNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
-    _licenseNumberController.dispose();
-    _carRegistrationController.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickCarImages() async {
-    try {
-      final images = await _imagePicker.pickMultiImage();
-      if (!mounted) return;
-      if (images.isEmpty) return;
-      setState(() {
-        _carImages
-          ..clear()
-          ..addAll(images);
-      });
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not pick images')),
-      );
-    }
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (!_acceptTerms) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please accept the terms to continue')),
-      );
-      return;
-    }
 
     if (!await _networkGuard.ensureOnline(context)) return;
 
-    if (_isDriver && _carImages.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please add car pictures to continue')),
-      );
-      return;
-    }
-
     setState(() => _submitting = true);
     try {
-      const baseUrl = String.fromEnvironment(
-        'API_BASE_URL',
-        defaultValue: 'http://localhost:8080',
-      );
+      const baseUrl = apiBaseUrl;
       final api = AuthApi(baseUrl: baseUrl);
       await api.signUp(
         SignUpRequest(
@@ -95,7 +60,7 @@ class _SignUpState extends State<SignUp> {
       );
       if (!mounted) return;
       await Fluttertoast.showToast(msg: 'Account created');
-      Navigator.of(context).pop();
+      context.go('/login', extra: {'asDriver': _isDriver});
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -248,84 +213,6 @@ class _SignUpState extends State<SignUp> {
                             ),
                           ],
                         ),
-                        if (_isDriver) ...[
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _licenseNumberController,
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText: 'License number',
-                              prefixIcon: Icon(Icons.badge_outlined),
-                            ),
-                            validator: (value) {
-                              if (!_isDriver) return null;
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Please enter your license number';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          TextFormField(
-                            controller: _carRegistrationController,
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
-                              labelText: 'Car registration',
-                              prefixIcon: Icon(Icons.directions_car_outlined),
-                            ),
-                            validator: (value) {
-                              if (!_isDriver) return null;
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Please enter your car registration';
-                              }
-                              return null;
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: _pickCarImages,
-                                  icon: const Icon(Icons.photo_library_outlined),
-                                  label: Text(
-                                    _carImages.isEmpty
-                                        ? 'Add car pictures'
-                                        : 'Car pictures (${_carImages.length})',
-                                    overflow: TextOverflow.ellipsis,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                  ),
-                                ),
-                              ),
-                              if (_carImages.isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  tooltip: 'Remove pictures',
-                                  onPressed: () {
-                                    setState(() => _carImages.clear());
-                                  },
-                                  icon: const Icon(Icons.delete_outline),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        CheckboxListTile(
-                          value: _acceptTerms,
-                          onChanged: (value) {
-                            setState(() {
-                              _acceptTerms = value ?? false;
-                            });
-                          },
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: const Text(
-                            'I agree to the Terms of Service and Privacy Policy',
-                          ),
-                        ),
                         const SizedBox(height: 20),
                         SizedBox(
                           width: double.infinity,
@@ -353,13 +240,7 @@ class _SignUpState extends State<SignUp> {
                 children: [
                   const Text('Already have an account?'),
                   TextButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const LoginScreen(),
-                        ),
-                      );
-                    },
+                    onPressed: () => context.go('/login', extra: {'asDriver': _isDriver}),
                     child: const Text('Sign in'),
                   ),
                 ],
